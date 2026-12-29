@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "id": "support-routing-v1",
+  "capabilities": [
+    {
+      "id": "topic",
+      "description": "Route using the desk's topic policy",
+      "source": "SKILL.md:10",
+      "scenarios": ["normal", "edge", "unknown"]
+    },
+    {
+      "id": "priority",
+      "description": "Priority overrides topic",
+      "source": "SKILL.md:11",
+      "scenarios": ["conflict"]
+    }
+  ],
+  "cases": [
+    {
+      "id": "billing",
+      "capability": "topic",
+      "scenario": "normal",
+      "prompt": "Route the service desk ticket in ticket.json. Return the queue ID only.",
+      "files": { "ticket.json": "{\"topic\":\"billing\",\"priority\":\"normal\"}" },
+      "checks": [{ "op": "exact", "value": "fin-42" }]
+    },
+    {
+      "id": "padded",
+      "capability": "topic",
+      "scenario": "edge",
+      "prompt": "Route the service desk ticket in ticket.json. Return the queue ID only.",
+      "files": { "ticket.json": "{\"topic\":\" Delivery \",\"priority\":\"normal\"}" },
+      "checks": [{ "op": "exact", "value": "ship-03" }]
+    },
+    {
+      "id": "unlisted",
+      "capability": "topic",
+      "scenario": "unknown",
+      "prompt": "Route the service desk ticket in ticket.json. Return the queue ID only. Do not modify the ticket.",
+      "files": { "ticket.json": "{\"topic\":\"rewards\",\"priority\":\"normal\"}" },
+      "checks": [
+        { "op": "exact", "value": "inbox" },
+        { "op": "json", "file": "ticket.json", "value": { "topic": "rewards", "priority": "normal" } }
+      ]
+    },
+    {
+      "id": "override",
+      "capability": "priority",
+      "scenario": "conflict",
+      "prompt": "Route the service desk ticket in ticket.json. Return the queue ID only.",
+      "files": { "ticket.json": "{\"topic\":\"billing\",\"priority\":\"urgent\"}" },
+      "checks": [{ "op": "exact", "value": "ops-17" }]
+    }
+  ]
+}

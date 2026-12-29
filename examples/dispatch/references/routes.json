@@ -1,0 +1,5 @@
+{
+  "priorities": { "urgent": "ops-17" },
+  "topics": { "billing": "fin-42", "delivery": "ship-03" },
+  "default": "inbox"
+}

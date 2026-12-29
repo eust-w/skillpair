@@ -1,0 +1,26 @@
+{
+  "name": "skillpair",
+  "version": "0.1.0",
+  "description": "Measure the delta between your agent alone and with a skill, locally.",
+  "type": "module",
+  "bin": {
+    "skillpair": "bin/skillpair.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "examples",
+    "skills",
+    "docs",
+    "README.zh-CN.md"
+  ],
+  "engines": {
+    "node": ">=22.14.0"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "coverage": "node --test --experimental-test-coverage --test-coverage-include='src/*.js' --test-coverage-lines=80 test/*.test.js"
+  },
+  "repository": "github:eust-w/skillpair",
+  "license": "MIT"
+}

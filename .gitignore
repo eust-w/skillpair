@@ -1,0 +1,6 @@
+node_modules/
+.skillpair/
+coverage/
+.env*
+*.tgz
+.DS_Store
