@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/eust-w/skillpair/main/docs/config.schema.json",
+  "title": "SkillPair configuration",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "skill": { "type": "string" },
+    "suite": { "type": "string" },
+    "agent": { "enum": ["codex", "claude", "custom"] },
+    "model": { "type": "string" },
+    "models": { "type": "array", "items": { "type": "string" }, "maxItems": 20 },
+    "command": { "type": "array", "items": { "type": "string" } },
+    "env": { "type": "array", "items": { "type": "string" } },
+    "judge": { "type": ["string", "null"] },
+    "judgeEnv": { "type": "array", "items": { "type": "string" } },
+    "fixtures": { "type": ["string", "null"] },
+    "repeat": { "type": "integer", "minimum": 1, "maximum": 20 },
+    "pair": { "enum": ["auto", "forced"] },
+    "timeout": { "type": "integer", "minimum": 1, "maximum": 3600 },
+    "out": { "type": "string" },
+    "baselineOnly": { "type": "boolean" },
+    "saveAnswers": { "type": "boolean" },
+    "useLogin": { "type": "boolean" },
+    "autoPlan": { "type": "boolean" }
+  }
+}

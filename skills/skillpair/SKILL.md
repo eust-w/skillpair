@@ -7,6 +7,28 @@ description: Evaluate an agent on its own or compare its performance with and wi
 
 Use the `skillpair` CLI, or substitute `node /absolute/path/to/skillpair/bin/skillpair.js` from a checkout. Run `skillpair --help` to confirm the interface. If neither is available, ask before installing from `https://github.com/eust-w/skillpair`. Use `skillpair demo` only for an offline protocol check, never as evidence about a model.
 
+For a repeatable project, prefer the short config-first workflow:
+
+```sh
+skillpair init ./my-skill --agent custom --model MODEL -- node ./my-agent.mjs
+skillpair eval                 # creates a suite draft when needed, then stops for review
+skillpair eval --dry-run
+skillpair eval --confirm --open
+skillpair latest
+```
+
+`init` writes only paths, labels and options to `.skillpair/config.json`; it never stores
+API keys. `eval` discovers that file (or `skillpair.config.json` / `package.json#skillpair`)
+from the current directory and parents. A missing suite is generated once, saved under
+`.skillpair/suites/`, and must be reviewed before `--confirm` runs it. In a non-interactive
+shell, `eval` without `--confirm` performs the dry matrix and returns a next-step
+message instead of starting model calls. Use `runs`, `show`, `latest` and `open` to find
+local reports without remembering timestamped paths.
+
+For an Agent-only benchmark, use `skillpair init --baseline-only --agent ...` and provide
+an existing suite (or let `eval` draft one with a task contract); do not invent a fake
+skill just to satisfy the command.
+
 ## Establish the contract
 
 1. Identify the target skill directory, the agent executable and exact model(s). For an agent-only evaluation, ask for the task contract or an existing suite instead of inventing a skill. Identify any required tools, external dependencies, data restrictions and budget.

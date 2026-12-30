@@ -23,6 +23,37 @@ npm install -g https://github.com/eust-w/skillpair/archive/refs/heads/main.tar.g
 skillpair --help
 ```
 
+## The easiest workflow: initialize once, then evaluate
+
+For a normal project you do not need to remember the long `run` command. Initialize a
+zero-secret config once (the command after `--` is only for a custom Agent):
+
+```sh
+skillpair init ./my-skill --agent custom --model MODEL -- node ./my-agent.mjs
+# Native adapters work too:
+# skillpair init ./my-skill --agent codex --model MODEL
+# Agent-only evaluations need no skill directory:
+# skillpair init --baseline-only --agent codex --model MODEL
+```
+
+Then use the short loop:
+
+```sh
+skillpair eval                 # first run auto-plans a suite, writes it, and stops for review
+skillpair eval --dry-run       # inspect coverage and planned calls; launches no Agent
+skillpair eval --confirm --open
+skillpair latest               # compact scorecard for the newest local run
+skillpair open                  # open its standalone HTML report
+```
+
+`eval` discovers `.skillpair/config.json`, `skillpair.config.json`, or a
+`package.json#skillpair` block from the current directory and its parents. It creates
+`.skillpair/suites/` and `.skillpair/runs/`, never overwrites an existing suite or run,
+and resolves `./my-agent.mjs` relative to the project config. `--agent`, `--model`,
+`--suite`, `--repeat`, `--pair`, `--models`, `--out`, and `--confirm` override config
+values for one invocation. A generated suite is always saved for human review before
+the real run. Reports stay local unless a human explicitly runs `publish`.
+
 ## Ask your agent
 
 Give your agent the [SkillPair skill](skills/skillpair/SKILL.md) or ask it to read `skillpair guide`. For project-level discovery you can copy the `skills/skillpair` directory into `.agents/skills/` (Codex) or `.claude/skills/` (Claude Code) in your **evaluation project**, outside the target bundle. Keep the CLI installed separately.

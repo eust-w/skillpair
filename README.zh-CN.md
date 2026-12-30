@@ -25,6 +25,37 @@ npm install -g https://github.com/eust-w/skillpair/archive/refs/heads/main.tar.g
 skillpair --help
 ```
 
+## 最省心的用法：初始化一次，以后只运行 `eval`
+
+不用每次记住很长的 `run` 参数。先在**评测项目**根目录初始化一次；`--` 后面
+只有在使用自定义 Agent 时才需要填写：
+
+```sh
+skillpair init ./my-skill --agent custom --model MODEL -- node ./my-agent.mjs
+# 使用原生适配器也可以：
+# skillpair init ./my-skill --agent codex --model MODEL
+# 只测 Agent、不测 Skill：
+# skillpair init --baseline-only --agent codex --model MODEL
+```
+
+以后只需要：
+
+```sh
+skillpair eval                 # 没有测试集时自动生成草稿，保存后停下来让你复核
+skillpair eval --dry-run       # 看覆盖率、调用次数和矩阵，不启动 Agent
+skillpair eval --confirm --open
+skillpair latest               # 查看最近一次本地评测摘要
+skillpair open                  # 打开最近一次 HTML 报告
+```
+
+`eval` 会从当前目录及父目录自动发现 `.skillpair/config.json`、
+`skillpair.config.json` 或 `package.json#skillpair`。它会创建
+`.skillpair/suites/` 和 `.skillpair/runs/`，不会覆盖已有测试集或评测结果；配置
+里的 `./my-agent.mjs` 会相对项目配置文件解析。命令行中的 `--agent`、`--model`、
+`--suite`、`--repeat`、`--pair`、`--models`、`--out` 和 `--confirm` 只覆盖本次运行。
+自动生成的测试集一定会先保存并等待人工复核，再用 `--confirm` 执行。报告默认只
+保存在本地，只有你明确运行 `publish` 才会公开。
+
 ## 对自己的 Agent 说
 
 > 先读取 `skillpair guide`。帮我评测 `./my-skill`，从说明、脚本和参考资料中提取能力清单，设计正常、边界、异常和不应触发的测试。列出漏测项和预计调用次数，等我确认再运行。用我指定的两个模型分别对比 Agent 单独运行、自动发现 Skill、显式提供 Skill 的表现。报告哪些任务变好了，哪些变差了。只在本地保存，不上传。

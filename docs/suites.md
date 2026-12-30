@@ -2,6 +2,28 @@
 
 A suite is a UTF-8 JSON file. Keep it, its external fixtures and its output directory **outside the target skill** so answers do not become part of the evaluated bundle. The runner does not pass checks, case IDs or grading rubrics in trial prompts.
 
+## Config-first workflow
+
+For repeated evaluations, initialize a project instead of copying a long command:
+
+```sh
+skillpair init ./my-skill --agent custom --model MODEL -- node ./my-agent.mjs
+skillpair eval                 # creates .skillpair/suites/<skill>.json if absent
+skillpair eval --dry-run       # checks the reviewed suite without launching an Agent
+skillpair eval --confirm --open
+skillpair latest
+```
+
+`init` writes a zero-secret `.skillpair/config.json` plus `suites/` and `runs/`
+directories. The config can also be named `skillpair.config.json` or be placed under
+`package.json` as `skillpair`. Relative `skill`, `suite`, `fixtures`, `judge`, `out`, and
+custom command paths resolve from the config file's project directory. `eval` auto-discovers
+the nearest config while walking up from the current directory. A missing suite is planned
+once, written for review, and never silently executed; use `--confirm` only after reviewing
+the draft. In a pipe or CI process, `eval` returns the dry matrix and a next-step message
+instead of starting model calls. Use `skillpair init --baseline-only` for a config-first
+Agent-only evaluation. The complete schema is in [`config.schema.json`](config.schema.json).
+
 ## Design for a fair comparison
 
 Start from the work people ask the agent to do, not from a fixed checklist of prompts. Read the skill's description, procedures, dependencies, examples, error paths and any independent requirements. Write down what a correct outcome looks like before running it. Compare this inventory against real, anonymized failures if available.

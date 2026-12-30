@@ -401,3 +401,124 @@ test('bad options, missing arms and malformed suites fail closed before running'
   assert.deepEqual(dryBatch.models, ['one', 'two']);
   assert.equal(existsSync(join(existing, 'batch.json')), false);
 });
+
+test('init and eval provide a config-first workflow with local run navigation', async (t) => {
+  const d = temp(t);
+  const configPath = join(d, '.skillpair', 'config.json');
+  const initialized = await main([
+    'init',
+    resolve('examples/dispatch'),
+    '--config',
+    configPath,
+    '--agent',
+    'custom',
+    '--model',
+    'demo',
+    '--repeat',
+    '1',
+    '--',
+    process.execPath,
+    resolve('examples/agent.js'),
+  ]);
+  assert.equal(initialized.config, configPath);
+  assert.ok(existsSync(configPath));
+  const configured = JSON.parse(readFileSync(configPath));
+  assert.equal(configured.agent, 'custom');
+  assert.equal(configured.model, 'demo');
+  assert.deepEqual(configured.command, [process.execPath, resolve('examples/agent.js')]);
+  assert.ok(existsSync(join(d, '.skillpair', 'suites')));
+  assert.ok(existsSync(join(d, '.skillpair', 'runs')));
+
+  const waiting = await main([
+    'eval',
+    '--config',
+    configPath,
+    '--suite',
+    resolve(suite),
+  ]);
+  assert.equal(waiting.needsConfirmation, true);
+  assert.equal(existsSync(waiting.out), false);
+
+  const result = await main([
+    'eval',
+    '--config',
+    configPath,
+    '--suite',
+    resolve(suite),
+    '--confirm',
+  ]);
+  assert.equal(result.scores.auto.rate, 100);
+  assert.ok(existsSync(result.report));
+  assert.ok(existsSync(result.json));
+
+  const runs = await main(['runs', '--config', configPath]);
+  assert.equal(runs.runs.length, 1);
+  assert.equal(runs.runs[0].kind, 'report');
+  const latest = await main(['latest', '--config', configPath]);
+  assert.equal(latest.kind, 'report');
+  assert.equal(latest.model, 'demo');
+  const shown = await main(['show', result.out]);
+  assert.equal(shown.path, result.out);
+  await assert.rejects(main(['init', resolve('examples/dispatch'), '--config', configPath]), /exist/i);
+
+  const baselineConfig = join(d, 'baseline', '.skillpair', 'config.json');
+  await main([
+    'init',
+    '--baseline-only',
+    '--config',
+    baselineConfig,
+    '--agent',
+    'custom',
+    '--model',
+    'demo',
+    '--',
+    process.execPath,
+    resolve('examples/agent.js'),
+  ]);
+  const baseline = await main(['eval', '--config', baselineConfig, '--suite', resolve(suite), '--dry-run']);
+  assert.equal(baseline.calls, 3 * 5);
+});
+
+test('eval creates a suite draft once when auto planning is enabled', async (t) => {
+  const d = temp(t);
+  const skill = join(d, 'skill');
+  mkdirSync(skill);
+  writeFileSync(
+    join(skill, 'SKILL.md'),
+    '---\nname: planner\ndescription: planner\n---\n# Planner\nReturn a short answer.\n',
+  );
+  const plan = {
+    version: 1,
+    id: 'planner-v1',
+    capabilities: [{ id: 'answer', description: 'answer', scenarios: ['normal'] }],
+    cases: [{ id: 'one', capability: 'answer', scenario: 'normal', prompt: 'answer', checks: [{ op: 'exact', value: 'ok' }] }],
+  };
+  const agent = join(d, 'planner.mjs');
+  writeFileSync(
+    agent,
+    `import fs from 'node:fs'; const input=fs.readFileSync(0,'utf8'); if (input.includes('SkillPair planner')) process.stdout.write(${JSON.stringify(JSON.stringify(plan))}); else process.stdout.write('ok');`,
+  );
+  const configPath = join(d, '.skillpair', 'config.json');
+  await main([
+    'init',
+    skill,
+    '--config',
+    configPath,
+    '--agent',
+    'custom',
+    '--model',
+    'draft-model',
+    '--',
+    process.execPath,
+    agent,
+  ]);
+  const beforePlan = await main(['eval', '--config', configPath, '--dry-run']);
+  assert.equal(beforePlan.needsPlan, true);
+  const first = await main(['eval', '--config', configPath]);
+  assert.equal(first.planned, true);
+  assert.equal(first.needsReview, true);
+  assert.ok(existsSync(first.suite));
+  const second = await main(['eval', '--config', configPath, '--dry-run']);
+  assert.equal(second.planned, false);
+  assert.equal(second.calls, 6);
+});
