@@ -57,7 +57,8 @@ skillpair run suite.json --skill ./my-skill --agent codex --model MODEL --repeat
 - **Agent alone:** replace `--skill ./my-skill` with `--baseline-only`. No target bundle is needed. Use a suite based on the tasks you care about.
 - **Just two conditions:** add `--pair auto` or `--pair forced` to a run with a skill. Default: all three.
 - **Across models:** repeat the same run with another model and `--out .skillpair/b`, then `skillpair compare .skillpair/a/report.json .skillpair/b/report.json`. This checks local input fingerprints, conditions, profile, timeout and repetitions. It cannot verify third-party tool or judge versions.
-- **Coverage:** `check` lists missing **declared capability × scenario** pairs. Incomplete suites cannot run. This is not a guarantee that the suite captures the entire skill. [Example suite](examples/suite.json) · [Checks, binary fixtures and custom judges](docs/suites.md).
+- **Batch models:** run one reviewed matrix and keep each model's report with `skillpair batch suite.json --skill ./my-skill --agent custom --models model-a,model-b --out .skillpair/batch -- /absolute/agent`. The command writes one directory per model, `batch.json`, and `compare.json` when at least two models finish. A failed model is recorded in `failure.json`; completed models are retained.
+- **Coverage:** `check` lists missing **declared capability × scenario** pairs. Incomplete suites cannot run. Mark lookalike tasks `"kind":"negative"` and no-side-effect/permission tests `"kind":"safety"`; these cases still count in the score and are shown in the report. This is not a guarantee that the suite captures the entire skill. [Example suite](examples/suite.json) · [Checks, binary fixtures and custom judges](docs/suites.md).
 
 ### Bring your agent
 
@@ -76,9 +77,31 @@ skillpair run suite.json --skill ./my-skill --agent custom --model my-model \
   --env MY_MODEL_KEY -- /absolute/path/to/my-agent --noninteractive
 ```
 
+#### OpenAI-compatible endpoints
+
+The repository includes a dependency-free adapter for any endpoint that implements
+`POST /chat/completions` (including compatible gateways). It never hardcodes a key and
+uses `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_MAX_TOKENS`,
+`OPENAI_TIMEOUT_MS` and `OPENAI_RETRIES` only when explicitly forwarded:
+
+```sh
+skillpair batch suite.json --skill ./my-skill --agent custom \
+  --models model-a,model-b --repeat 3 --out .skillpair/batch \
+  --env OPENAI_BASE_URL --env OPENAI_API_KEY --env OPENAI_MODEL \
+  --env OPENAI_MAX_TOKENS --env OPENAI_TIMEOUT_MS --env OPENAI_RETRIES \
+  -- node examples/openai-compatible-agent.mjs
+```
+
+A raw chat endpoint has no native filesystem skill discovery. This example adapter makes
+`auto` reproducible by reading the mounted `SKILLPAIR_SKILL_PATH` as a system message;
+`forced` uses the explicit skill text that SkillPair puts in the user prompt. For a real
+agent with native skill loading, use its own adapter instead and treat the adapter as part
+of the experiment. `--env` passes values from the parent process; never put keys in a suite,
+command line, report, or repository.
+
 ## Interpret the scorecard
 
-Each task passes only if **all** its checks pass. Rates are over case–repeat pairs. `deltaPP` is the change from baseline in **percentage points**. Wins are fail → pass, losses pass → fail, ties unchanged. The report shows per-capability results, failed check numbers and agent wall time, excluding grading. Trial order rotates. Repeated attempts are **not** new independent examples. Small changes are not proof of significance.
+Each task passes only if **all** its checks pass. Rates are over case–repeat pairs. `deltaPP` is the change from baseline in **percentage points**. Wins are fail → pass, losses pass → fail, ties unchanged. The report shows per-capability and per-scenario results, failed check numbers, descriptive 95% intervals, repeat stability and agent wall time, excluding grading. Trial order rotates. Repeated attempts are **not** new independent examples. Intervals are descriptive; small changes are not proof of significance.
 
 Fresh task directories and reduced environments limit accidental carryover; **this is not an OS sandbox**. Review all bundles, prompts, fixtures, executables and grading programs. Use a disposable VM with restricted network and no production credentials for untrusted inputs. Disk reports contain local identifiers, timings and fingerprints. Agent answers are excluded unless you request `--save-answers` (local JSON only). Your provider or agent may retain its own logs. [Operational details](docs/suites.md#execution-contract).
 

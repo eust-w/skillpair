@@ -4,8 +4,8 @@ import { mkdtempSync, writeFileSync, symlinkSync, rmSync, readFileSync, mkdirSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { validate, inventory, assess, parsePlan, filePath } from '../src/suite.js';
-import { summarize } from '../src/report.js';
-import { snapshot, runProcess, commandFor } from '../src/runner.js';
+import { summarize, byScenario, stability, interval95 } from '../src/report.js';
+import { snapshot, runProcess, commandFor, redactSecrets } from '../src/runner.js';
 import { board, publication, publish, parseIssue } from '../src/community.js';
 
 function temp(t) {
@@ -105,6 +105,32 @@ test('assertions check final response, text, JSON, binary, absence, never follow
   assert.equal(await check('json', {}, 'ok.txt'), false);
 });
 
+
+test('suite supports negative controls, file mutations and richer deterministic assertions', async (t) => {
+  const dir = temp(t);
+  const original = new Map([
+    ['input.txt', Buffer.from('alpha')],
+    ['nested.json', Buffer.from('{"ok":true,"extra":1}')],
+  ]);
+  writeFileSync(join(dir, 'input.txt'), 'alpha');
+  writeFileSync(join(dir, 'nested.json'), '{"ok":true,"extra":1}');
+  assert.equal(await assess({ op: 'regex', value: '^alp' }, 'alpha', dir, undefined, original), true);
+  assert.equal(
+    await assess({ op: 'jsonSubset', file: 'nested.json', value: { ok: true } }, '', dir, undefined, original),
+    true,
+  );
+  assert.equal(await assess({ op: 'unchanged', file: 'input.txt' }, '', dir, undefined, original), true);
+  writeFileSync(join(dir, 'input.txt'), 'changed');
+  assert.equal(await assess({ op: 'changed', file: 'input.txt' }, '', dir, undefined, original), true);
+  assert.equal(await assess({ op: 'unchanged', file: 'input.txt' }, '', dir, undefined, original), false);
+  const s = suite();
+  s.cases[0].kind = 'negative';
+  assert.equal(validate(s).kinds.negative, 2);
+  s.cases[0].kind = 'unsafe';
+  assert.throws(() => validate(s), /case kind/i);
+  assert.throws(() => validate({ ...suite(), cases: [{ ...suite().cases[0], checks: [{ op: 'regex', value: '[' }] }] }), /regular expression/i);
+});
+
 test('paired gain counts improvements and regressions, rejects missing or repeated rows', () => {
   const r = report();
   const s = summarize(r.rows);
@@ -115,6 +141,24 @@ test('paired gain counts improvements and regressions, rejects missing or repeat
   assert.throws(() => summarize([...r.rows, r.rows[0]]));
   assert.throws(() => summarize([]));
   assert.equal(summarize([r.rows[0]]).baseline.rate, 0);
+});
+
+
+test('reports expose scenario, repeat stability and descriptive intervals without leaking keys', () => {
+  const rows = [
+    { id: 'a', capability: 'cap', scenario: 'normal', arm: 'baseline', repeat: 1, pass: false, ms: 1 },
+    { id: 'a', capability: 'cap', scenario: 'normal', arm: 'baseline', repeat: 2, pass: true, ms: 1 },
+    { id: 'a', capability: 'cap', scenario: 'normal', arm: 'auto', repeat: 1, pass: true, ms: 2 },
+    { id: 'a', capability: 'cap', scenario: 'normal', arm: 'auto', repeat: 2, pass: true, ms: 2 },
+  ];
+  assert.equal(byScenario(rows)['cap/normal'].auto.wins, 1);
+  assert.equal(stability(rows).baseline.unstableCases, 1);
+  assert.equal(stability(rows).auto.stabilityRate, 100);
+  assert.deepEqual(interval95(2, 2), [34.24, 100]);
+  const secret = 'example-secret-value-12345678';
+  const redacted = redactSecrets(`Bearer ${secret}\napi_key=${secret}`, [secret]);
+  assert.doesNotMatch(redacted, new RegExp(secret));
+  assert.match(redacted, /REDACTED/);
 });
 
 test('subprocess bounds, stderr privacy and adapter flags', async (t) => {

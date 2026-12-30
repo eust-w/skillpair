@@ -20,6 +20,16 @@ const alias = (raw) => {
   return raw;
 };
 
+function publicScores(scores) {
+  return Object.fromEntries(
+    Object.entries(scores).map(([arm, s]) => {
+      const clean = { n: s.n, passed: s.passed, rate: s.rate, meanMs: s.meanMs };
+      if (arm !== 'baseline') Object.assign(clean, { wins: s.wins, losses: s.losses, ties: s.ties, deltaPP: s.deltaPP });
+      return [arm, clean];
+    }),
+  );
+}
+
 function issue(data) {
   const { skill, agent, model, suite, scores } = data;
   const title = `[SkillPair v1] ${skill} / ${agent} / ${model}`;
@@ -59,7 +69,7 @@ export function publication(r, opts = {}) {
     profile,
     cases,
     repeats,
-    scores,
+    scores: publicScores(scores),
   });
 }
 

@@ -55,7 +55,8 @@ skillpair run suite.json --skill ./my-skill --agent codex --model MODEL --repeat
 - **只测 Agent：**把 `--skill ./my-skill` 替换为 `--baseline-only`，不需要准备 Skill。
 - **只跑两组：**保留 `--skill`，追加 `--pair auto` 或 `--pair forced`。
 - **跨模型：**用同一套题换模型重跑，输出到 `.skillpair/b`。执行 `skillpair compare .skillpair/a/report.json .skillpair/b/report.json`。测试集、素材、Skill、分组、配置模式、超时和重复次数不一致会拒绝比较。工具与评委版本需自行固定。
-- **覆盖是否足够：**每个 Skill 单独定义「能力 × 适用场景」。工具会列出没有用例的组合并阻止运行；它无法知道你遗漏了哪些能力。请对照真实需求和历史失败案例复核。[示例](examples/suite.json) · [文件断言、二进制素材和自定义评分](docs/suites.md)。
+- **批量模型：**`skillpair batch suite.json --skill ./my-skill --agent custom --models model-a,model-b --out .skillpair/batch -- /absolute/agent` 会顺序运行同一矩阵，生成每个模型的报告、`batch.json`，以及至少两个模型成功时的 `compare.json`。单个模型失败会落在自己的 `failure.json`，不丢失已经完成的结果。
+- **覆盖是否足够：**每个 Skill 单独定义「能力 × 适用场景」。工具会列出没有用例的组合并阻止运行；请把不应触发 Skill 的近似任务标为 `"kind":"negative"`，把拒绝、权限和无副作用要求标为 `"kind":"safety"`。它无法知道你遗漏了哪些能力，请对照真实需求和历史失败案例复核。[示例](examples/suite.json) · [文件断言、二进制素材和自定义评分](docs/suites.md)。
 
 ### 接入 Agent
 
@@ -72,13 +73,31 @@ skillpair run suite.json --skill ./my-skill --agent custom --model my-model \
   --env MY_MODEL_KEY -- /absolute/path/to/my-agent --noninteractive
 ```
 
+#### OpenAI 兼容接口
+
+仓库自带无第三方依赖的 `examples/openai-compatible-agent.mjs`，可连接实现
+`POST /chat/completions` 的网关。密钥只从环境变量读取，并且只有通过 `--env` 显式转交才会进入评测进程：
+
+```sh
+skillpair batch suite.json --skill ./my-skill --agent custom \
+  --models model-a,model-b --repeat 3 --out .skillpair/batch \
+  --env OPENAI_BASE_URL --env OPENAI_API_KEY --env OPENAI_MODEL \
+  --env OPENAI_MAX_TOKENS --env OPENAI_TIMEOUT_MS --env OPENAI_RETRIES \
+  -- node examples/openai-compatible-agent.mjs
+```
+
+裸 chat 接口本身不会发现本地文件。示例适配器在 `auto` 组把挂载的
+`SKILLPAIR_SKILL_PATH` 作为 system message，在 `forced` 组使用 SkillPair 放进用户提示词的内容。
+这是可复现的适配器策略，不代表所有 OpenAI 兼容 Agent 都原生支持 Skill 发现；有原生发现能力时应使用对应适配器。
+不要把 Key 放进 suite、命令参数、报告或仓库。
+
 原生适配器也可以显式选用 `--use-login` 复用登录目录，但已安装的其他 Skill、配置和凭据会影响对照。检测到常见安装路径中存在同名 Skill 会中止。优先使用干净环境。
 
-每轮使用新目录，但**不等于操作系统沙箱**。只在可信环境运行已审查的 Skill、任务和程序。陌生代码请放到没有生产凭据、限制网络访问的隔离虚拟机。报告包含本地标识、耗时和指纹；默认不保留回答，只有 `--save-answers` 会把原始回答存入本地 JSON。模型服务商或 Agent 可能另行记录日志。
+每轮使用新目录，但**不等于操作系统沙箱**。只在可信环境运行已审查的 Skill、任务和程序。陌生代码请放到没有生产凭据、限制网络访问的隔离虚拟机。报告包含本地标识、耗时和指纹；默认不保留回答，`--save-answers` 只把经过常见 Key/Bearer 模式和已转交凭据值脱敏的回答存入本地 JSON，但仍建议敏感任务不要保存。模型服务商或 Agent 可能另行记录日志。
 
 ## 怎样读报告
 
-每题全部检查通过才算成功。按同一题、同一次重复配对，统计从失败变成功、从成功变失败、结果不变的次数。`deltaPP` 表示相对基线变化的**百分点**。HTML 可查看各项能力、失败的检查编号和不含打分的平均运行时间。
+每题全部检查通过才算成功。按同一题、同一次重复配对，统计从失败变成功、从成功变失败、结果不变的次数。`deltaPP` 表示相对基线变化的**百分点**。HTML 可查看各项能力、能力 × 场景、失败的检查编号、重复稳定性、描述性 95% 区间和不含打分的平均运行时间。区间只用于描述，不会把重复题目当成独立样本。
 
 `auto` 只表示可用，不代表一定调用。如果仅 `forced` 有提升，先检查触发条件和发现路径。Skill 带来独有数据时要区分知识增益和流程增益。重复同一道题不等于新增独立样本，小样本不能证明普遍有效。
 

@@ -75,6 +75,38 @@ test('run with repeats, paired cases, saved answers, single-agent mode and dry r
   assert.equal(solo.scores.baseline.rate, r.scores.baseline.rate);
 });
 
+
+test('saved answers redact forwarded credential values', async (t) => {
+  const d = temp(t);
+  const suitePath = join(d, 'suite.json');
+  writeFileSync(
+    suitePath,
+    JSON.stringify({
+      version: 1,
+      id: 'redact',
+      capabilities: [{ id: 'answer', description: 'answer', scenarios: ['normal'] }],
+      cases: [{ id: 'one', capability: 'answer', scenario: 'normal', prompt: 'answer', checks: [{ op: 'exact', value: 'safe' }] }],
+    }),
+  );
+  const adapter = join(d, 'secret.mjs');
+  writeFileSync(adapter, "process.stdout.write(process.env.TEST_API_KEY)");
+  const secret = 'example-forwarded-credential-123456';
+  const previous = process.env.TEST_API_KEY;
+  process.env.TEST_API_KEY = secret;
+  try {
+    const out = join(d, 'out');
+    await main([
+      'run', suitePath, '--baseline-only', '--agent', 'custom', '--model', 'redact', '--env', 'TEST_API_KEY', '--save-answers', '--out', out, '--', process.execPath, adapter,
+    ]);
+    const report = JSON.parse(readFileSync(join(out, 'report.json')));
+    assert.doesNotMatch(report.rows[0].answer, new RegExp(secret));
+    assert.match(report.rows[0].answer, /REDACTED/);
+  } finally {
+    if (previous === undefined) delete process.env.TEST_API_KEY;
+    else process.env.TEST_API_KEY = previous;
+  }
+});
+
 test('agent guide is bundled and requires human-only publication', async () => {
   const guide = await main(['guide']);
   assert.match(guide, /name: skillpair/);
@@ -103,12 +135,13 @@ test('cross-model comparison re-scores matched runs and rejects changed inputs',
   assert.deepEqual(
     summary.runs.map((x) => [x.model, x.scores.auto.deltaPP, x.scores.auto.rate]),
     [
-      ['a', 75, 100],
-      ['b', 75, 100],
+      ['a', 60, 100],
+      ['b', 60, 100],
     ],
   );
   for (const change of [
     { profile: 'login' },
+    { agent: 'codex' },
     { fingerprints: { ...r.fingerprints, skill: '0'.repeat(64) } },
     { fingerprints: { ...r.fingerprints, suite: 'f'.repeat(64) } },
     { timeoutMs: 9999 },
@@ -241,6 +274,74 @@ test('planner uses own executable; neither baseline nor auto gets answers, label
   assert.equal(r.scores.baseline.rate, 100);
 });
 
+
+test('batch runs models sequentially, writes compare.json, and retains failed models', async (t) => {
+  const d = temp(t);
+  const out = join(d, 'batch');
+  const dry = await main([
+    'batch',
+    suite,
+    '--skill',
+    'examples/dispatch',
+    '--agent',
+    'custom',
+    '--models',
+    'alpha,beta',
+    '--dry-run',
+    '--',
+    process.execPath,
+    resolve('examples/agent.js'),
+  ]);
+  assert.deepEqual(dry.models, ['alpha', 'beta']);
+  assert.equal(dry.runs[0].calls, 15);
+  const result = await main([
+    'batch',
+    suite,
+    '--skill',
+    'examples/dispatch',
+    '--agent',
+    'custom',
+    '--models',
+    'alpha,beta',
+    '--out',
+    out,
+    '--',
+    process.execPath,
+    resolve('examples/agent.js'),
+  ]);
+  assert.equal(result.completed, 2);
+  assert.equal(result.failed, 0);
+  assert.ok(existsSync(join(out, 'compare.json')));
+  assert.ok(existsSync(join(out, '01-alpha', 'report.json')));
+  assert.equal(result.comparison.runs.length, 2);
+  const local = JSON.parse(readFileSync(join(out, '01-alpha', 'report.json')));
+  assert.ok(local.byScenario['topic/normal']);
+  assert.equal(local.stability.auto.stableCases, 5);
+
+  const adapter = join(d, 'sometimes-fails.mjs');
+  writeFileSync(adapter, "if (process.env.SKILLPAIR_MODEL === 'broken') process.exit(7); process.stdout.write('inbox');");
+  const partial = await main([
+    'batch',
+    suite,
+    '--skill',
+    'examples/dispatch',
+    '--agent',
+    'custom',
+    '--models',
+    'good,broken',
+    '--out',
+    join(d, 'partial'),
+    '--',
+    process.execPath,
+    adapter,
+  ]);
+  assert.equal(partial.completed, 1);
+  assert.equal(partial.failed, 1);
+  assert.equal(JSON.parse(readFileSync(join(d, 'partial', '02-broken', 'failure.json'))).model, 'broken');
+  assert.match(readFileSync(join(d, 'partial', '02-broken', 'failure.json'), 'utf8'), /check CLI version/);
+  assert.ok(!existsSync(join(d, 'partial', 'compare.json')));
+});
+
 test('bad options, missing arms and malformed suites fail closed before running', async (t) => {
   const dir = temp(t);
   const path = join(dir, 'bad.json');
@@ -259,4 +360,44 @@ test('bad options, missing arms and malformed suites fail closed before running'
   ]) {
     await assert.rejects(main(cmd));
   }
+
+  const invalidBatchOut = join(dir, 'invalid-batch');
+  await assert.rejects(
+    main([
+      'batch',
+      suite,
+      '--skill',
+      'examples/dispatch',
+      '--agent',
+      'custom',
+      '--models',
+      'one,two',
+      '--timeout',
+      '0',
+      '--out',
+      invalidBatchOut,
+      ...exec,
+    ]),
+    /positive integer/i,
+  );
+  assert.equal(existsSync(invalidBatchOut), false);
+
+  const existing = join(dir, 'already-there');
+  mkdirSync(existing);
+  const dryBatch = await main([
+    'batch',
+    suite,
+    '--skill',
+    'examples/dispatch',
+    '--agent',
+    'custom',
+    '--models',
+    'one,two',
+    '--out',
+    existing,
+    '--dry-run',
+    ...exec,
+  ]);
+  assert.deepEqual(dryBatch.models, ['one', 'two']);
+  assert.equal(existsSync(join(existing, 'batch.json')), false);
 });

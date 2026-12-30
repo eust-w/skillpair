@@ -1,6 +1,27 @@
 export const ARMS = ['baseline', 'auto', 'forced'];
 export const percent = (n, total) => Number(((n * 100) / total).toFixed(2));
 const signed = (n) => `${n > 0 ? '+' : ''}${n}`;
+const round = (n) => Number(n.toFixed(2));
+
+// Wilson intervals are descriptive only. Repeated trials are not independent cases;
+// the report also exposes paired wins/losses and repeat stability for that reason.
+export function interval95(passed, n) {
+  if (!Number.isSafeInteger(n) || n < 1 || !Number.isSafeInteger(passed) || passed < 0 || passed > n)
+    throw Error('Invalid interval input');
+  const z = 1.96;
+  const p = passed / n;
+  const denominator = 1 + (z * z) / n;
+  const center = (p + (z * z) / (2 * n)) / denominator;
+  const spread = (z / denominator) * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n));
+  return [round(100 * Math.max(0, center - spread)), round(100 * Math.min(1, center + spread))];
+}
+
+function pairedInterval(wins, losses, n) {
+  const difference = (wins - losses) / n;
+  const variance = Math.max(0, (wins + losses) / n - difference * difference);
+  const spread = 1.96 * Math.sqrt(variance / n);
+  return [round(100 * Math.max(-1, difference - spread)), round(100 * Math.min(1, difference + spread))];
+}
 
 export function summarize(rows) {
   if (!Array.isArray(rows) || !rows.length || rows.length > 30000)
@@ -44,13 +65,20 @@ export function summarize(rows) {
       losses += Number(!row.pass && before.pass);
       time += row.ms;
     }
-    scores[name] = { n, passed, rate: percent(passed, n), meanMs: Math.round(time / n) };
+    scores[name] = {
+      n,
+      passed,
+      rate: percent(passed, n),
+      ci95: interval95(passed, n),
+      meanMs: Math.round(time / n),
+    };
     if (name !== 'baseline')
       Object.assign(scores[name], {
         wins,
         losses,
         ties: n - wins - losses,
         deltaPP: percent(wins - losses, n),
+        deltaCI95: pairedInterval(wins, losses, n),
       });
   }
   return scores;
@@ -63,6 +91,51 @@ export function byCapability(rows) {
       summarize(rows.filter((r) => r.capability === key)),
     ]),
   );
+}
+
+export function byScenario(rows) {
+  return Object.fromEntries(
+    [...new Set(rows.map((r) => `${r.capability}/${r.scenario}`))].map((key) => [
+      key,
+      summarize(rows.filter((r) => `${r.capability}/${r.scenario}` === key)),
+    ]),
+  );
+}
+
+export function byCase(rows) {
+  return Object.fromEntries(
+    [...new Set(rows.map((r) => r.id))].map((key) => [key, summarize(rows.filter((r) => r.id === key))]),
+  );
+}
+
+export function stability(rows) {
+  if (!Array.isArray(rows) || !rows.length) throw Error('Expected trial rows');
+  const repeats = Math.max(...rows.map((row) => row.repeat));
+  const arms = {};
+  for (const arm of ARMS) {
+    const cases = new Map();
+    for (const row of rows) {
+      if (row.arm !== arm) continue;
+      if (!cases.has(row.id)) cases.set(row.id, []);
+      cases.get(row.id).push(row.pass);
+    }
+    if (!cases.size) continue;
+    let stableCases = 0;
+    let passRateSum = 0;
+    for (const values of cases.values()) {
+      if (values.every((value) => value === values[0])) stableCases++;
+      passRateSum += values.filter(Boolean).length / values.length;
+    }
+    arms[arm] = {
+      cases: cases.size,
+      repeats,
+      stableCases,
+      unstableCases: cases.size - stableCases,
+      stabilityRate: percent(stableCases, cases.size),
+      meanCaseRate: percent(passRateSum, cases.size),
+    };
+  }
+  return arms;
 }
 
 // Do not silently treat repeated attempts as additional, independent cases.
@@ -94,6 +167,8 @@ export function totals(report) {
 
 // Only compare like-for-like tasks; never join trials by their array position.
 export function compare(reports) {
+  if (!Array.isArray(reports) || reports.length < 2 || reports.length > 20)
+    throw Error('Compare 2–20 reports');
   const first = reports[0];
   let signature;
   const runs = reports.map((r) => {
@@ -109,6 +184,7 @@ export function compare(reports) {
     const current = JSON.stringify([
       suite,
       skill,
+      r.agent,
       r.skill,
       profile,
       cases,
@@ -123,9 +199,17 @@ export function compare(reports) {
         'Incompatible runs: match suite, fixtures, skill, conditions, profile, repeats and timeout',
       );
     signature = current;
-    return { agent: r.agent, model: r.model, scores, byCapability: byCapability(r.rows) };
+    return {
+      agent: r.agent,
+      model: r.model,
+      scores,
+      byCapability: byCapability(r.rows),
+      byScenario: byScenario(r.rows),
+      stability: r.stability ?? stability(r.rows),
+    };
   });
   return {
+    format: 'skillpair/compare/1',
     suite: first.suite,
     skill: first.skill,
     profile: first.profile,
@@ -145,6 +229,8 @@ const variation = (x) =>
   x.deltaPP === undefined
     ? 'Reference'
     : `<b class="${x.deltaPP < 0 ? 'down' : 'up'}">${signed(x.deltaPP)} pp</b>`;
+const ci = (x, key = 'ci95') =>
+  x?.[key] ? `<small>95% CI ${x[key][0]}–${x[key][1]}${key === 'deltaCI95' ? ' pp' : '%'}</small>` : '';
 
 // The scorecard is self-contained. Never embed prompts or agent-generated answers here.
 export function render(r) {
@@ -155,11 +241,24 @@ export function render(r) {
       const x = r.scores[a];
       return `<section class="${a}"><label>${display[a]}</label><strong>${x.rate}%</strong>
       <div class="meter"><div style="width:${x.rate}%"></div></div>
-      <p>${x.passed}/${x.n} passed · ${x.meanMs} ms avg</p><div>${variation(x)}</div>
-      ${a === 'baseline' ? '<small>Same tasks, no target skill</small>' : `<small>${x.wins} improved · ${x.losses} regressed · ${x.ties} tied</small>`}</section>`;
+      <p>${x.passed}/${x.n} passed · ${x.meanMs} ms avg</p>${ci(x)}<div>${variation(x)}</div>
+      ${a === 'baseline' ? '<small>Same tasks, no target skill</small>' : `<small>${x.wins} improved · ${x.losses} regressed · ${x.ties} tied</small> ${ci(x, 'deltaCI95')}`}</section>`;
     })
     .join('');
-  const caps = Object.entries(r.byCapability)
+  const capabilityData = r.byCapability ?? byCapability(r.rows);
+  const scenarioData = r.byScenario ?? byScenario(r.rows);
+  const caps = Object.entries(capabilityData)
+    .map(
+      ([id, s]) =>
+        `<tr><th>${escape(id)}</th>${arms
+          .map(
+            (a) =>
+              `<td>${s[a].passed}/${s[a].n} &nbsp; ${a === 'baseline' ? `${s[a].rate}%` : variation(s[a])}</td>`,
+          )
+          .join('')}</tr>`,
+    )
+    .join('');
+  const scenarios = Object.entries(scenarioData)
     .map(
       ([id, s]) =>
         `<tr><th>${escape(id)}</th>${arms
@@ -187,6 +286,14 @@ export function render(r) {
         })
         .join('')}</tr>`,
   ).join('');
+  const stabilityData = r.stability ?? stability(r.rows);
+  const stabilityRows = arms
+    .filter((a) => stabilityData[a])
+    .map((a) => {
+      const x = stabilityData[a];
+      return `<tr><th>${display[a]}</th><td>${x.stabilityRate}%</td><td>${x.stableCases}/${x.cases}</td><td>${x.meanCaseRate}%</td></tr>`;
+    })
+    .join('');
   const table = (name, body) =>
     `<div class="scroll"><table><thead><tr><th>${name}</th>${arms.map((a) => `<th>${display[a]}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -199,6 +306,7 @@ header{display:flex;justify-content:space-between;align-items:center;border-bott
 ${r.demo ? '<aside>Offline protocol demo · deterministic routing client, not model performance.</aside>' : ''}
 <h1>${escape(r.skill ?? r.suite)}</h1><p style="overflow-wrap:anywhere">${escape(r.agent)} / ${escape(r.model)} · ${escape(r.suite)} · ${r.coverage.cases} case${r.coverage.cases === 1 ? '' : 's'} × ${r.repeats} repeat${r.repeats === 1 ? '' : 's'} · ${r.calls} call${r.calls === 1 ? '' : 's'}</p>
 <div class="grid">${cards}</div><h2>Capability breakdown</h2><p>${r.coverage.covered}/${r.coverage.total} declared scenarios covered. Pass requires every check. Deltas are percentage points vs. agent alone.</p>
-${table('Capability', caps)}<details open><summary>Trials by case and repetition</summary>${table('Case · repeat', detail)}</details>
-<footer>Skill available measures access, not proof of invocation. Results describe this suite only. Small samples are not conclusive.<br>Agent wall time excludes grading. ${escape(r.created)} · ${escape(r.profile)} profile</footer></main></body></html>`;
+${table('Capability', caps)}<h2>Scenario breakdown</h2>${table('Capability / scenario', scenarios)}<h2>Repeat stability</h2><p>Stability is the share of cases whose pass/fail outcome stayed the same across repeats; one repeat is trivially stable.</p><div class="scroll"><table><thead><tr><th>Condition</th><th>Stable cases</th><th>Stable</th><th>Mean per-case pass rate</th></tr></thead><tbody>${stabilityRows}</tbody></table></div>
+<details open><summary>Trials by case and repetition</summary>${table('Case · repeat', detail)}</details>
+<footer>Skill available measures access, not proof of invocation. Results describe this suite only. Small samples are not conclusive. Confidence intervals are descriptive and do not turn repeats into independent cases.<br>Agent wall time excludes grading. Answers are never included in HTML. ${escape(r.created)} · ${escape(r.profile)} profile</footer></main></body></html>`;
 }

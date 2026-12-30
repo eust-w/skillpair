@@ -6,6 +6,23 @@ import { digest, materialize, snapshot, MB } from './files.js';
 import { assess, parsePlan, planningPrompt } from './suite.js';
 export { snapshot };
 
+// Reports may be shared or committed. Redact common bearer/key shapes and any
+// explicitly forwarded credential before an answer is persisted.
+export function redactSecrets(value, extra = []) {
+  let text = String(value ?? '');
+  const secrets = extra
+    .filter((x) => typeof x === 'string' && x.length >= 8)
+    .sort((a, b) => b.length - a.length);
+  for (const secret of secrets) text = text.split(secret).join('[REDACTED]');
+  return text
+    .replace(/\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}\b/gi, '[REDACTED_API_KEY]')
+    .replace(/\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{16,}/gi, '[REDACTED_AUTH]')
+    .replace(/\b(?:api[_-]?key|token|secret|password)\s*[:=]\s*["']?[A-Za-z0-9._~+/=-]{12,}["']?/gi, (match) => {
+      const prefix = match.match(/^(.*?[:=]\s*["']?)/)?.[1] ?? '';
+      return `${prefix}[REDACTED]`;
+    });
+}
+
 export function commandFor(agent, model, argv, planning) {
   if (agent === 'codex')
     return [
@@ -161,12 +178,12 @@ export function runProcess(command, { cwd, env, input, timeout }) {
   });
 }
 
-async function fresh(cfg, skillName, work) {
+async function fresh(cfg, skillName, work, extraEnv = {}) {
   const root = mkdtempSync(join(tmpdir(), 'skillpair-'));
   try {
     const cwd = join(root, 'task');
     mkdirSync(cwd, { mode: 0o700 });
-    const env = profile(root, cfg, skillName);
+    const env = { ...profile(root, cfg, skillName), ...extraEnv };
     return await work({ cwd, env, timeout: cfg.timeout });
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -212,12 +229,13 @@ function judge(cfg, task, answer, rubric, target) {
 }
 
 async function trial(task, files, skill, cfg, arm, repeat) {
+  const skillBase = cfg.agent === 'claude' ? '.claude' : '.agents';
+  const skillPath = skill ? `${skillBase}/skills/${skill.name}` : '';
   return fresh(cfg, skill?.name, async (ctx) => {
     materialize(ctx.cwd, files);
     let input = task.prompt;
     if (arm !== 'baseline') {
-      const base = cfg.agent === 'claude' ? '.claude' : '.agents';
-      const path = `${base}/skills/${skill.name}`;
+      const path = `${skillBase}/skills/${skill.name}`;
       materialize(join(ctx.cwd, path), skill.files, skill.executables);
       if (arm === 'forced')
         input = `Apply the following skill. Relative resources are in ${path}/.\n\n${skill.text}\n\nUser task:\n${task.prompt}`;
@@ -229,7 +247,13 @@ async function trial(task, files, skill, cfg, arm, repeat) {
     const checks = [];
     for (const c of task.checks) {
       checks.push(
-        await assess(c, answer, ctx.cwd, (rubric, target) => judge(cfg, task, answer, rubric, target)),
+        await assess(
+          c,
+          answer,
+          ctx.cwd,
+          (rubric, target) => judge(cfg, task, answer, rubric, target),
+          files,
+        ),
       );
     }
     const row = {
@@ -242,8 +266,15 @@ async function trial(task, files, skill, cfg, arm, repeat) {
       checks,
       pass: checks.every(Boolean),
     };
-    if (cfg.save) row.answer = answer;
+    if (cfg.save) {
+      const credentialValues = Object.entries(ctx.env)
+        .filter(([key]) => /(KEY|TOKEN|SECRET|PASSWORD|AUTH)/i.test(key))
+        .map(([, value]) => value);
+      row.answer = redactSecrets(answer, credentialValues);
+    }
     return row;
+  }, {
+    ...(skillPath ? { SKILLPAIR_SKILL_PATH: `${skillPath}/SKILL.md` } : {}),
   });
 }
 

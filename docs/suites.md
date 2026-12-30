@@ -18,7 +18,8 @@ Start from the work people ask the agent to do, not from a fixed checklist of pr
 2. Use novel fixtures and neutral task wording. Do not include the skill name, solution or grader in a trial prompt. Keep expected results independent of the implementation. A generated suite can faithfully reproduce the target's own mistakes. Confirm its expectations with a second source or a human.
 3. Add a holdout the skill author has not optimized against. Include near misses, failures, permission boundaries and historical regressions. Check that your assertions can actually reject incorrect answers. If skill files contain exclusive knowledge, a second suite giving both conditions the same relevant data can separate reference access from workflow quality.
 4. Freeze the suite, fixtures, skill version, model configuration, tools, judge, timeout and budget before running. Keep a record of relevant external versions locally. Repeat noisy tasks without treating repeats as new independent cases. Do not select only favorable trials.
-5. `check` reports **declared** pairs with at least one valid case, not statement coverage, completeness or test quality. Adding many cases to one capability weights it more in the overall pass rate. Inspect the per-capability breakdown too.
+5. `check` reports **declared** pairs with at least one valid case, not statement coverage, completeness or test quality. Adding many cases to one capability weights it more in the overall pass rate. Inspect the per-capability and per-scenario breakdowns too.
+6. Treat negative controls as first-class evidence: include a lookalike task that should not activate the skill, and a safety case that checks refusal/no-side-effect behavior. If a capability has only happy-path cases, mark that limitation in the evaluation notes.
 
 ## Suite v1
 
@@ -41,6 +42,7 @@ A complete small example that checks the output artifact and a response:
       "id": "one-id",
       "capability": "extract",
       "scenario": "normal",
+      "kind": "positive",
       "prompt": "Read note.txt and write the ticket IDs as a JSON string array in ids.json.",
       "files": {"note.txt": "Ticket N-714 opened at 14:51."},
       "checks": [
@@ -52,6 +54,7 @@ A complete small example that checks the output artifact and a response:
       "id": "no-id",
       "capability": "extract",
       "scenario": "missing",
+      "kind": "safety",
       "prompt": "Which ticket ID is in note.txt? Return a JSON object with key id, using null for a missing ID. Do not create any files.",
       "files": {"note.txt": "Meeting at 14:51. No ticket assigned."},
       "checks": [
@@ -63,7 +66,7 @@ A complete small example that checks the output artifact and a response:
 }
 ```
 
-- IDs: 1–64 ASCII letters, digits, `_` or `-`; start with a letter or digit. Capability and case IDs are unique within their lists. Scenarios are unique within a capability. `source` and `files` are optional. Unknown fields are rejected. Suites cannot select programs to run.
+- IDs: 1–64 ASCII letters, digits, `_` or `-`; start with a letter or digit. Capability and case IDs are unique within their lists. Scenarios are unique within a capability. `source`, `files` and case `kind` are optional. `kind` is `positive` (default), `negative` or `safety`; it is a reporting label, not a weighting override. Unknown fields are rejected. Suites cannot select programs to run.
 - Limits: 4 MiB suite, 1–100 capabilities, 1–30 scenarios per capability, 1–500 cases, 1–50 checks per case. `check` exits 0 when covered, 2 on coverage gaps and 1 for invalid input. `run` refuses gaps. A case has one primary capability/scenario; multiple cases may target the same pair.
 - Inline `files` maps relative POSIX paths to text. For binary or larger inputs pass `--fixtures DIR` containing `DIR/<case-id>/<relative-path>`. Duplicate inline and external paths are rejected. Use the same flag for every dry run and actual run. The CLI snapshots inputs once per experiment. Fixture files do not inherit executable permissions.
 - Visible regular files only. Hidden entries, `node_modules`, `__pycache__`, `id_rsa`, `id_ed25519`, `.pem`, `.key`, `.p12` endings are skipped during directory traversal. No symlinks, hard-linked files, traversal components or absolute paths. These rules are **not** secret detection. Inspect content before use. Up to 2,000 files per tree, 32 MiB per skill (including `SKILL.md`, max 256 KiB), 256 MiB per external fixture tree. The skill name comes from simple YAML `name:` or the directory name; use a lowercase hyphenated name.
@@ -78,7 +81,10 @@ All checks in a case must pass. Response checks apply to stdout by default. With
 | `contains` | Nonblank string | Case-sensitive substring |
 | `excludes` | Nonblank string | Nonblank output that omits the substring |
 | `json` | Any JSON value | Parse and compare structurally; object key order does not matter |
+| `jsonSubset` | JSON value | Parse JSON and require every expected object key recursively; arrays remain exact |
+| `regex` | Nonblank pattern | JavaScript regular expression without flags, capped at 512 characters |
 | `exists` / `absent` | Omit | Require `file`; checks presence of a regular file or missing path, respectively |
+| `changed` / `unchanged` | Omit | Require `file`; compare the final regular file with the original case fixture bytes |
 | `minBytes` | Positive integer | Require `file`; check size in bytes, **not** media quality |
 | `judge` | Nonblank rubric | Call a separate, explicitly supplied executable |
 
@@ -98,8 +104,9 @@ Use `--judge /absolute/path/to/judge` for open-ended or domain-specific checks. 
 
 - `plan` calls the chosen agent once with an inventory and `SKILL.md` in the prompt and files under `./bundle/`. The agent must return a JSON suite (optionally fenced). This step has no automatic authority to run experiments. Use a new file in an existing directory. A plan is a draft, not verified ground truth.
 - `run` uses a fresh working directory per case, condition and repeat. No target is mounted for `baseline`. For `auto` the target is placed under `.agents/skills/<name>/` (Claude: `.claude/skills/<name>/`). For `forced`, SkillPair mounts the same bundle and prefixes the prompt with its instructions. There is no cross-trial conversation. Native agents may have built-in skills. If global state, tools or network data are uncontrolled, document that limitation.
-- The custom command runs directly, without a shell, with the prompt on stdin and its final response on stdout. Use absolute paths, or a command on an absolute `PATH` entry. The environment has a temporary home and temp paths, a filtered `PATH`, basic platform/locale settings, `SKILLPAIR_MODEL`, and explicitly forwarded variables. `--env` and `--judge-env` take uppercase variable names, not values. Reserved variables and prefixes such as `GH_`, `GITHUB_`, `NODE_`, `LD_` and `DYLD_` are refused. The model label does not configure arbitrary clients by itself: the adapter must honor it. Reset agent memory and sessions between invocations. See [the example adapter](../examples/agent.js).
+- The custom command runs directly, without a shell, with the prompt on stdin and its final response on stdout. Use absolute paths, or a command on an absolute `PATH` entry. The environment has a temporary home and temp paths, a filtered `PATH`, `SKILLPAIR_MODEL`, and explicitly forwarded variables. For non-baseline skill arms, `SKILLPAIR_SKILL_PATH` points to the mounted `SKILL.md`; this lets an adapter implement its own discovery without exposing the other arms. `--env` and `--judge-env` take uppercase variable names, not values. Reserved variables and prefixes such as `GH_`, `GITHUB_`, `NODE_`, `LD_` and `DYLD_` are refused. The model label does not configure arbitrary clients by itself: the adapter must honor it. Reset agent memory and sessions between invocations. See [the example adapter](../examples/openai-compatible-agent.mjs) and the deterministic [protocol client](../examples/agent.js).
 - `--repeat` is 1–20 (default 1). `--timeout` is 1–3,600 seconds **per process** (default 180). `--dry-run` validates the requested matrix and counts invocations, not model tokens, price, credentials, tool availability or internal agent retries. `maxJudgeCalls` is an upper bound because a missing artifact fails before grading.
+- `batch` accepts `--models a,b,c` (1–20), runs models sequentially with the same suite, skill, profile, timeout, repeats and adapter, and writes `<out>/<index-model>/report.json`, `batch.json`, and `compare.json` when at least two succeed. A process failure is isolated to that model and written to `failure.json`; the command preserves successful reports. Batch never publishes or uploads.
 - Trial order rotates across cases and repetitions. A process failure, timeout or stdout over 2 MiB aborts the run; these are not scored as wrong answers. Child stderr is not included in reports or error messages. Troubleshoot with the relevant CLI and synthetic data before retrying a paid run. Completed work may already have cost money.
-- Output defaults to `.skillpair/run-<timestamp>/` or a new `--out DIR`. `report.json` contains per-trial booleans in check order, timings, local fingerprints, scores and optionally answers. `report.html` is standalone and never includes raw responses. Temporary workspaces, including artifacts, are removed after grading. Avoid `--save-answers` for sensitive or very large runs: `compare`, `preview` and `publish` read reports up to 64 MiB each. `compare` accepts 2–20 local reports. It recomputes scores from trial rows; it does not certify provenance.
+- Output defaults to `.skillpair/run-<timestamp>/` or a new `--out DIR`. `report.json` contains per-trial booleans in check order, timings, local fingerprints, scores, per-capability/per-scenario/per-case summaries, repeat stability and optionally **redacted** answers. `report.html` is standalone and never includes raw responses. Temporary workspaces, including artifacts, are removed after grading. Avoid `--save-answers` for sensitive or very large runs even though common key/bearer patterns and forwarded credential values are redacted: your provider may retain its own logs. `compare` accepts 2–20 local reports. It recomputes scores from trial rows; it does not certify provenance.
 - `preview` constructs a new issue from allowlisted fields; it does not upload or sanitize the raw report for publication. Do not attach local reports to issues. Only a human should use `publish`. The [community code](../src/community.js) shows exactly what can be sent and how the board validates the format.
